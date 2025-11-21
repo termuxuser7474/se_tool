@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+
+# Ngrok
+.ngrok2/ngrok.yml
+
+# System
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+collected_data.txt
