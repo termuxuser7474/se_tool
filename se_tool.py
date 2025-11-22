@@ -4,13 +4,36 @@ import sys
 import subprocess
 import time
 import threading
+import secrets
 from flask import Flask, request, jsonify
-import datetime
+from datetime import datetime
 
 # Global variable to store visitor data
-visitors = []
+visitors_log = []
+
+# Generate secure random password and paths
+ADMIN_PASSWORD = secrets.token_hex(8)  # Random password
+SECRET_LOGS_PATH = secrets.token_hex(8)  # Random logs URL
+SECRET_ADMIN_PATH = secrets.token_hex(8)  # Random admin URL
 
 app = Flask(__name__)
+
+def save_secret_urls():
+    """Save secret URLs to file for easy access"""
+    with open('secret_urls.txt', 'w') as f:
+        f.write("=" * 50 + "\n")
+        f.write("🔐 SIMPLE SE TOOL - SECRET URLs\n")
+        f.write("=" * 50 + "\n")
+        f.write(f"🔑 Password: {ADMIN_PASSWORD}\n")
+        f.write(f"📊 Logs URL: http://localhost:5000/{SECRET_LOGS_PATH}?password={ADMIN_PASSWORD}\n")
+        f.write(f"⚙️  Admin URL: http://localhost:5000/{SECRET_ADMIN_PATH}?password={ADMIN_PASSWORD}\n")
+        f.write(f"🎯 Main Page: http://localhost:5000\n")
+        f.write("\n")
+        f.write(f"📅 Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        f.write("⚠️  Keep this file secure!\n")
+        f.write("=" * 50 + "\n")
+    
+    print(f"💾 Secret URLs saved to: secret_urls.txt")
 
 @app.route('/')
 def home():
@@ -119,24 +142,52 @@ def collect_info():
     """Endpoint to collect device information"""
     data = request.json
     
+    # Get real IP from ngrok headers
+    def get_real_ip():
+        # Common headers that contain real IP
+        headers_to_check = [
+            'X-Forwarded-For',
+            'X-Real-IP', 
+            'X-Forwarded',
+            'Forwarded-For',
+            'Forwarded',
+            'CF-Connecting-IP',  # Cloudflare
+            'True-Client-IP'     # Akamai
+        ]
+        
+        for header in headers_to_check:
+            ip = request.headers.get(header)
+            if ip:
+                # X-Forwarded-For can contain multiple IPs
+                if ',' in ip:
+                    ip = ip.split(',')[0].strip()
+                return ip
+                
+        # Fallback to remote_addr
+        return request.remote_addr
+    
+    real_ip = get_real_ip()
+    
     visitor_data = {
-        'timestamp': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
-        'ip': request.remote_addr,
+        'timestamp': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        'ip': real_ip,
         'user_agent': request.headers.get('User-Agent'),
         'screen': data.get('screen', 'Unknown'),
         'platform': data.get('platform', 'Unknown'),
         'language': data.get('language', 'Unknown'),
         'timezone': data.get('timezone', 'Unknown'),
         'cookies': data.get('cookies', 'Unknown'),
-        'hardware': f"{data.get('hardwareConcurrency', 'Unknown')} cores, {data.get('deviceMemory', 'Unknown')}GB RAM"
+        'hardware': f"{data.get('hardwareConcurrency', 'Unknown')} cores, {data.get('deviceMemory', 'Unknown')}GB RAM",
+        'ngrok_ip': request.remote_addr  # Also store ngrok's IP for debugging
     }
     
-    visitors.append(visitor_data)
+    visitors_log.append(visitor_data)
     
     # Display in console
-    print(f"\n🎯 NEW VISITOR #{len(visitors)}")
+    print(f"\n🎯 NEW VISITOR #{len(visitors_log)}")
     print(f"   📅 Time: {visitor_data['timestamp']}")
-    print(f"   🌐 IP: {visitor_data['ip']}")
+    print(f"   🌐 Real IP: {visitor_data['ip']}")
+    print(f"   🔄 Ngrok IP: {visitor_data['ngrok_ip']}")
     print(f"   💻 Platform: {visitor_data['platform']}")
     print(f"   🖥️  Screen: {visitor_data['screen']}")
     print(f"   🗣️  Language: {visitor_data['language']}")
@@ -146,78 +197,277 @@ def collect_info():
     
     return jsonify({'status': 'success', 'message': 'Device verified successfully'})
 
-@app.route('/admin')
-def admin_panel():
-    """Web panel to view collected data"""
-    html = '''
+def check_password():
+    """Check if provided password is correct"""
+    provided_password = request.args.get('password', '')
+    return provided_password == ADMIN_PASSWORD
+
+@app.route(f'/{SECRET_LOGS_PATH}')
+def secret_logs():
+    """Secret logs page - requires password"""
+    if not check_password():
+        return '''
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Access Denied</title>
+            <style>
+                body { font-family: Arial; margin: 100px; text-align: center; background: #f5f5f5; }
+                .container { background: white; padding: 40px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+                input { padding: 10px; margin: 10px; width: 200px; }
+                button { padding: 10px 20px; background: #3498db; color: white; border: none; border-radius: 5px; }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h2>🔒 Authentication Required</h2>
+                <p>Enter password to view logs:</p>
+                <form>
+                    <input type="password" name="password" placeholder="Enter password" required>
+                    <button type="submit">Login</button>
+                </form>
+            </div>
+        </body>
+        </html>
+        ''', 401
+    
+    """Display all collected logs in a nice table"""
+    html = f'''
     <!DOCTYPE html>
     <html>
     <head>
-        <title>Admin Panel - Simple SE Tool</title>
+        <title>Visitor Logs - Simple SE Tool</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <meta http-equiv="refresh" content="5">
         <style>
-            body { font-family: Arial, sans-serif; margin: 20px; background: #f5f5f5; }
-            .container { max-width: 1200px; margin: 0 auto; }
-            .header { background: #333; color: white; padding: 20px; border-radius: 10px 10px 0 0; }
-            .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin: 20px 0; }
-            .stat-card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); text-align: center; }
-            .visitor-list { background: white; padding: 20px; border-radius: 10px; margin-top: 20px; }
-            .visitor-item { border-bottom: 1px solid #eee; padding: 15px 0; }
-            .visitor-item:last-child { border-bottom: none; }
-            .badge { background: #4CAF50; color: white; padding: 2px 8px; border-radius: 10px; font-size: 12px; }
+            body {{
+                font-family: Arial, sans-serif;
+                margin: 20px;
+                background: #f5f5f5;
+            }}
+            .container {{
+                max-width: 1200px;
+                margin: 0 auto;
+                background: white;
+                padding: 20px;
+                border-radius: 10px;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            }}
+            .header {{
+                background: #2c3e50;
+                color: white;
+                padding: 20px;
+                border-radius: 10px 10px 0 0;
+                margin: -20px -20px 20px -20px;
+            }}
+            .stats {{
+                display: grid;
+                grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+                gap: 15px;
+                margin: 20px 0;
+            }}
+            .stat-card {{
+                background: #ecf0f1;
+                padding: 15px;
+                border-radius: 8px;
+                text-align: center;
+            }}
+            .stat-number {{
+                font-size: 24px;
+                font-weight: bold;
+                color: #2c3e50;
+            }}
+            table {{
+                width: 100%;
+                border-collapse: collapse;
+                margin: 20px 0;
+            }}
+            th, td {{
+                padding: 12px;
+                text-align: left;
+                border-bottom: 1px solid #ddd;
+            }}
+            th {{
+                background: #34495e;
+                color: white;
+            }}
+            tr:hover {{
+                background: #f9f9f9;
+            }}
+            .badge {{
+                background: #3498db;
+                color: white;
+                padding: 4px 8px;
+                border-radius: 12px;
+                font-size: 12px;
+            }}
+            .ip-real {{
+                color: #27ae60;
+                font-weight: bold;
+            }}
+            .ip-ngrok {{
+                color: #e74c3c;
+                font-size: 12px;
+            }}
+            .logout {{
+                float: right;
+                background: #e74c3c;
+                color: white;
+                padding: 8px 15px;
+                text-decoration: none;
+                border-radius: 5px;
+            }}
         </style>
     </head>
     <body>
         <div class="container">
             <div class="header">
-                <h1>📊 Simple SE Tool - Admin Panel</h1>
-                <p>Real-time visitor analytics</p>
+                <h1>📊 Visitor Logs - Real Time</h1>
+                <p>Auto-refreshing every 5 seconds | <a href="/{SECRET_LOGS_PATH}?password={ADMIN_PASSWORD}" class="logout">🔄 Refresh</a></p>
             </div>
             
             <div class="stats">
                 <div class="stat-card">
-                    <h3>👥 Total Visitors</h3>
-                    <h2>''' + str(len(visitors)) + '''</h2>
+                    <div class="stat-number">{len(visitors_log)}</div>
+                    <div>Total Visitors</div>
                 </div>
                 <div class="stat-card">
-                    <h3>🕒 Last Activity</h3>
-                    <h2>''' + (visitors[-1]['timestamp'] if visitors else 'No data') + '''</h2>
+                    <div class="stat-number">{len(set(v['ip'] for v in visitors_log))}</div>
+                    <div>Unique IPs</div>
                 </div>
                 <div class="stat-card">
-                    <h3>🌍 Unique IPs</h3>
-                    <h2>''' + str(len(set(v['ip'] for v in visitors))) + '''</h2>
+                    <div class="stat-number">{(visitors_log[-1]['timestamp'] if visitors_log else 'No data')}</div>
+                    <div>Last Activity</div>
                 </div>
             </div>
-            
-            <div class="visitor-list">
-                <h3>📋 Visitor Details</h3>
     '''
     
-    if visitors:
-        for i, visitor in enumerate(reversed(visitors[-10:]), 1):  # Show last 10 visitors
+    if visitors_log:
+        html += '''
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Time</th>
+                        <th>Real IP</th>
+                        <th>Platform</th>
+                        <th>Screen</th>
+                        <th>Language</th>
+                    </tr>
+                </thead>
+                <tbody>
+        '''
+        
+        for i, visitor in enumerate(reversed(visitors_log), 1):
             html += f'''
-                <div class="visitor-item">
-                    <strong>Visitor #{len(visitors) - (i-1)}</strong>
-                    <span class="badge">{visitor['timestamp']}</span>
-                    <br>IP: {visitor['ip']} | Platform: {visitor['platform']}
-                    <br>Screen: {visitor['screen']} | Language: {visitor['language']}
-                    <br>Hardware: {visitor['hardware']}
-                </div>
+                    <tr>
+                        <td><strong>#{len(visitors_log) - i + 1}</strong></td>
+                        <td><span class="badge">{visitor['timestamp']}</span></td>
+                        <td>
+                            <span class="ip-real">{visitor['ip']}</span><br>
+                            <small class="ip-ngrok">Ngrok: {visitor['ngrok_ip']}</small>
+                        </td>
+                        <td>{visitor['platform']}</td>
+                        <td>{visitor['screen']}</td>
+                        <td>{visitor['language']}</td>
+                    </tr>
             '''
+        
+        html += '''
+                </tbody>
+            </table>
+        '''
     else:
-        html += '<p>No visitors yet. Share your ngrok URL to start collecting data.</p>'
+        html += '''
+            <div style="text-align: center; padding: 40px;">
+                <h3>No visitors yet</h3>
+                <p>Share your ngrok URL to start collecting data</p>
+            </div>
+        '''
     
     html += '''
-            </div>
         </div>
-        <script>
-            // Auto-refresh every 5 seconds
-            setTimeout(() => { location.reload(); }, 5000);
-        </script>
     </body>
     </html>
     '''
     
     return html
+
+@app.route(f'/{SECRET_ADMIN_PATH}')
+def secret_admin():
+    """Secret admin panel - requires password"""
+    if not check_password():
+        return '''
+        <!DOCTYPE html>
+        <html>
+        <head>
+            <title>Access Denied</title>
+            <style>
+                body { font-family: Arial; margin: 100px; text-align: center; background: #f5f5f5; }
+                .container { background: white; padding: 40px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+            </style>
+        </head>
+        <body>
+            <div class="container">
+                <h2>🔒 Access Denied</h2>
+                <p>Authentication required</p>
+            </div>
+        </body>
+        </html>
+        ''', 401
+    
+    return f'''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <title>Admin Panel - Simple SE Tool</title>
+        <style>
+            body {{ font-family: Arial; margin: 40px; background: #f0f2f5; }}
+            .container {{ max-width: 800px; margin: 0 auto; }}
+            .card {{ background: white; padding: 30px; margin: 20px 0; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }}
+            .btn {{ display: block; padding: 15px; margin: 10px 0; background: #3498db; color: white; text-decoration: none; border-radius: 5px; text-align: center; }}
+            .btn:hover {{ background: #2980b9; }}
+            .btn-logs {{ background: #e74c3c; }}
+            .btn-logs:hover {{ background: #c0392b; }}
+            .secret-url {{ background: #2c3e50; color: white; padding: 10px; border-radius: 5px; font-family: monospace; margin: 10px 0; }}
+        </style>
+    </head>
+    <body>
+        <div class="container">
+            <div class="card">
+                <h2>🚀 Simple SE Tool - Admin Panel</h2>
+                <p><strong>Password:</strong> {ADMIN_PASSWORD}</p>
+                
+                <a href="/{SECRET_LOGS_PATH}?password={ADMIN_PASSWORD}" class="btn btn-logs">📊 View Live Logs</a>
+                <a href="/" class="btn">🔗 View Main Phishing Page</a>
+                
+                <div style="margin-top: 20px; padding: 15px; background: #ecf0f1; border-radius: 5px;">
+                    <h3>📈 Current Stats:</h3>
+                    <p><strong>Total Visitors:</strong> {len(visitors_log)}</p>
+                    <p><strong>Unique Real IPs:</strong> {len(set(v['ip'] for v in visitors_log))}</p>
+                </div>
+                
+                <div style="margin-top: 20px; padding: 15px; background: #34495e; color: white; border-radius: 5px;">
+                    <h3>🔐 Your Secret URLs:</h3>
+                    <p><strong>Logs URL:</strong></p>
+                    <div class="secret-url">/{SECRET_LOGS_PATH}?password={ADMIN_PASSWORD}</div>
+                    <p><strong>Admin URL:</strong></p>
+                    <div class="secret-url">/{SECRET_ADMIN_PATH}?password={ADMIN_PASSWORD}</div>
+                </div>
+            </div>
+        </div>
+    </body>
+    </html>
+    '''
+
+# Hide public routes
+@app.route('/logs')
+def public_logs():
+    return "404 Page Not Found", 404
+
+@app.route('/admin')
+def public_admin():
+    return "404 Page Not Found", 404
 
 def check_requirements():
     """Check if required packages are installed"""
@@ -263,6 +513,9 @@ def main():
             print("❌ Cannot run without Flask.")
             return
     
+    # Save secret URLs to file
+    save_secret_urls()
+    
     # Start server in background thread
     port = 5000
     server_thread = threading.Thread(target=start_server, args=(port,))
@@ -274,22 +527,27 @@ def main():
     
     print(f"\n✅ Local Server Started Successfully!")
     print("=" * 60)
-    print(f"🌐 YOUR LOCAL WEB PANEL:")
-    print(f"   🔗 http://localhost:{port}")
-    print(f"   📊 http://localhost:{port}/admin")
+    print(f"🌐 PUBLIC PAGE (Share with target):")
+    print(f"   🎯 http://localhost:{port}")
+    print("")
+    print(f"🔐 SECRET PAGES (For you only):")
+    print(f"   📊 Live Logs: http://localhost:{port}/{SECRET_LOGS_PATH}?password={ADMIN_PASSWORD}")
+    print(f"   ⚙️  Admin Panel: http://localhost:{port}/{SECRET_ADMIN_PATH}?password={ADMIN_PASSWORD}")
+    print("")
+    print(f"🔑 PASSWORD: {ADMIN_PASSWORD}")
+    print("=" * 60)
+    print(f"💾 Secret URLs saved to: secret_urls.txt")
     print("=" * 60)
     
     print("\n📡 NOW SET UP NGROK:")
     print("1. Install ngrok (if not installed):")
     print("   Termux: pkg install ngrok")
     print("   Linux:  Follow instructions at ngrok.com/download")
-    print("   Windows: Download from ngrok.com")
-    print("\n2. Set your authtoken (optional but recommended):")
-    print("   ngrok config add-authtoken YOUR_TOKEN")
-    print("\n3. Start ngrok tunnel:")
+    print("\n2. Start ngrok tunnel:")
     print(f"   ngrok http {port}")
-    print("\n4. Share the ngrok URL (like https://abc-123.ngrok.io)")
-    print("   with your target")
+    print("\n3. Share MAIN URL with target:")
+    print("   https://your-ngrok-url.ngrok.io")
+    print("\n4. You monitor via SECRET URLs (see above or secret_urls.txt)")
     print("=" * 60)
     
     print("\n📊 Waiting for visitors...")
